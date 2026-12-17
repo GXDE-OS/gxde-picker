@@ -1,6 +1,6 @@
 # Maintainer: CharOfString <root@charofstring.cc>
 pkgname=gxde-picker
-pkgver=2.0.4
+pkgver=2.0.5
 pkgrel=1
 pkgdesc='Color picker tool for GXDE'
 arch=('x86_64' 'aarch64')
@@ -15,7 +15,6 @@ replaces=('gxde-picker-git')
 source=()
 sha512sums=()
 
-# 直接使用 PKGBUILD 所在的 git 仓库作为源码 ・ Build from the git checkout this PKGBUILD lives in.
 _srcroot() {
   git -C "$startdir" rev-parse --show-toplevel
 }
