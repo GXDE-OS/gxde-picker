@@ -29,7 +29,9 @@
 #include "colormenu.h"
 #include "animation.h"
 #include <QAction>
+#include <QCursor>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QEnterEvent>
@@ -74,11 +76,15 @@ private:
     Animation *animation = nullptr;
     ColorMenu *menu = nullptr;
     QPixmap screenPixmap;
+    QPixmap backgroundPixmap;
     QPixmap screenshotPixmap;
     QTimer *updateScreenshotTimer;
     QColor cursorColor;
     QPixmap shadowPixmap;
+    QPixmap scaledShadowPixmap;
     QPixmap magnifierPixmap;
+    QPoint magnifierPosition;
+    QElapsedTimer lastUpdateTime;
     bool displayCursorDot;
     int blockHeight;
     int blockWidth;
@@ -94,7 +100,11 @@ private:
     QString appid;
     WaylandCapture waylandCapture;
     bool hasCursorOverride = false;
+    QCursor transparentCursor;
 
+    QRect magnifierRect() const;
+    QPoint screenPixelAt(int x, int y) const;
+    QPoint globalPixel(const QPointF &position) const;
     void hideSystemCursor();
     void restoreSystemCursor();
 };

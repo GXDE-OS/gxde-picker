@@ -41,6 +41,7 @@
 #include <QMouseEvent>
 #include <QGuiApplication>
 #include <QWindow>
+#include <QtMath>
 
 Picker::Picker(bool launchByDBus)
 {
@@ -73,6 +74,7 @@ Picker::Picker(bool launchByDBus)
     // Init update screenshot timer.
     updateScreenshotTimer = new QTimer(this);
     updateScreenshotTimer->setSingleShot(true);
+    updateScreenshotTimer->setTimerType(Qt::PreciseTimer);
     connect(updateScreenshotTimer, SIGNAL(timeout()), this, SLOT(updateScreenshot()));
 
     if (isWayland) {
@@ -106,17 +108,58 @@ Picker::~Picker()
 
 void Picker::paintEvent(QPaintEvent *)
 {
-    if (!isWayland || magnifierPixmap.isNull()) {
+    if (!isWayland || screenPixmap.isNull()) {
         return;
     }
 
-    const QPointF localPosition = mapFromGlobal(QPoint(cursorX, cursorY));
-    const QSizeF magnifierSize = magnifierPixmap.deviceIndependentSize();
     QPainter painter(this);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    painter.drawPixmap(localPosition - QPointF(magnifierSize.width() / 2,
-                                                magnifierSize.height() / 2),
+
+    // Colors are picked from the capture taken at startup, so show that capture
+    // instead of the live screen: anything that scrolls or animates afterwards
+    // would otherwise no longer match the magnifier.
+    const QSize backgroundSize = (QSizeF(size()) * devicePixelRatioF()).toSize();
+    if (backgroundPixmap.size() != backgroundSize) {
+        backgroundPixmap = screenPixmap.scaled(backgroundSize);
+    }
+    backgroundPixmap.setDevicePixelRatio(devicePixelRatioF());
+    painter.drawPixmap(0, 0, backgroundPixmap);
+
+    if (magnifierPixmap.isNull()) {
+        return;
+    }
+
+    // Snap to device pixels, otherwise the magnifier jitters by a pixel with
+    // fractional scales.
+    const qreal scale = devicePixelRatioF();
+    const QPointF topLeft = magnifierRect().topLeft();
+    painter.drawPixmap(QPointF(qRound(topLeft.x() * scale) / scale,
+                               qRound(topLeft.y() * scale) / scale),
                        magnifierPixmap);
+}
+
+QRect Picker::magnifierRect() const
+{
+    const QPoint center = mapFromGlobal(magnifierPosition);
+    return QRect(center.x() - windowWidth / 2, center.y() - windowHeight / 2,
+                 windowWidth, windowHeight);
+}
+
+QPoint Picker::screenPixelAt(int x, int y) const
+{
+    const QRect geometry = QApplication::primaryScreen()->geometry();
+    const qreal scaleX = qreal(screenPixmap.width()) / geometry.width();
+    const qreal scaleY = qreal(screenPixmap.height()) / geometry.height();
+    return QPoint(qBound(0, qFloor((x - geometry.left()) * scaleX), screenPixmap.width() - 1),
+                  qBound(0, qFloor((y - geometry.top()) * scaleY), screenPixmap.height() - 1));
+}
+
+QPoint Picker::globalPixel(const QPointF &position) const
+{
+    // Positions are fractional: round down to get the pixel under the pointer,
+    // rounding to nearest would hit the next one half of the time.
+    const QPointF global = mapToGlobal(position);
+    return QPoint(qFloor(global.x()), qFloor(global.y()));
 }
 
 void Picker::handleMouseMove(int x, int y)
@@ -124,6 +167,17 @@ void Picker::handleMouseMove(int x, int y)
     if (isWayland) {
         cursorX = x;
         cursorY = y;
+
+        // Throttle to the refresh rate rather than restarting the timer: a high
+        // polling rate mouse would otherwise postpone the update until it stops.
+        if (!updateScreenshotTimer->isActive()) {
+            const QScreen *screen = QApplication::primaryScreen();
+            const qreal refreshRate = screen ? screen->refreshRate() : 0;
+            const qint64 interval = qFloor(1000 / (refreshRate > 0 ? refreshRate : 60));
+            const qint64 elapsed = lastUpdateTime.isValid() ? lastUpdateTime.elapsed() : interval;
+            updateScreenshotTimer->start(int(qMax<qint64>(0, interval - elapsed)));
+        }
+        return;
     }
 
     if (updateScreenshotTimer->isActive()) {
@@ -154,15 +208,10 @@ void Picker::updateScreenshot()
         if (isWayland) {
             // Get image under cursor.
             const qreal devicePixelRatio = screen->devicePixelRatio();
-            const QRect screenGeometry = screen->geometry();
-            const qreal scaleX = qreal(screenPixmap.width()) / screenGeometry.width();
-            const qreal scaleY = qreal(screenPixmap.height()) / screenGeometry.height();
-            const int pixelX = qRound((cursorX - screenGeometry.left()) * scaleX);
-            const int pixelY = qRound((cursorY - screenGeometry.top()) * scaleY);
-        
+            const QPoint pixel = screenPixelAt(cursorX, cursorY);
             const int sourceWidth = screenshotSize;
             const int sourceHeight = screenshotSize;
-            const QRect source(pixelX - sourceWidth / 2, pixelY - sourceHeight / 2,
+            const QRect source(pixel.x() - sourceWidth / 2, pixel.y() - sourceHeight / 2,
                            sourceWidth, sourceHeight);
             screenshotPixmap = QPixmap::fromImage(screenPixmap.toImage().copy(source));
             screenshotPixmap = screenshotPixmap.scaled(qRound(width * devicePixelRatio),
@@ -171,12 +220,17 @@ void Picker::updateScreenshot()
                                                    Qt::FastTransformation);
             screenshotPixmap.setDevicePixelRatio(devicePixelRatio);
 
-            cursorPixmap = shadowPixmap.scaled(
-                qRound(windowWidth * devicePixelRatio),
-                qRound(windowHeight * devicePixelRatio),
-                Qt::IgnoreAspectRatio,
-                Qt::SmoothTransformation);
-            cursorPixmap.setDevicePixelRatio(devicePixelRatio);
+            // Smooth scaling is expensive, only redo it when the scale changes.
+            if (scaledShadowPixmap.isNull() ||
+                scaledShadowPixmap.devicePixelRatio() != devicePixelRatio) {
+                scaledShadowPixmap = shadowPixmap.scaled(
+                    qRound(windowWidth * devicePixelRatio),
+                    qRound(windowHeight * devicePixelRatio),
+                    Qt::IgnoreAspectRatio,
+                    Qt::SmoothTransformation);
+                scaledShadowPixmap.setDevicePixelRatio(devicePixelRatio);
+            }
+            cursorPixmap = scaledShadowPixmap;
         }else{
             qreal devicePixelRatio = qApp->devicePixelRatio();
             int size = screenshotSize / devicePixelRatio;
@@ -233,9 +287,16 @@ void Picker::updateScreenshot()
         painter.drawRect(QRect(width / 2 - blockWidth / 2 + 1 + offsetX, height / 2 - blockHeight / 2 + 1 + offsetY, blockWidth - 2, blockHeight - 2));
 
         if (isWayland) {
+            // Only repaint what the magnifier leaves and enters. Repainting this
+            // fullscreen surface entirely on every motion is far too slow. The
+            // margin covers rounding with fractional scales.
+            QRegion dirty(magnifierRect().adjusted(-2, -2, 2, 2));
             magnifierPixmap = cursorPixmap;
+            magnifierPosition = QPoint(cursorX, cursorY);
+            dirty += magnifierRect().adjusted(-2, -2, 2, 2);
             hideSystemCursor();
-            update();
+            update(dirty);
+            lastUpdateTime.start();
         } else {
             // A widget-local cursor avoids leaking one application override
             // cursor per motion event.
@@ -343,14 +404,7 @@ QColor Picker::getColorAtCursor(int x, int y)
             return QColor();
         }
 
-        const QRect geometry = screen->geometry();
-        const qreal scaleX = qreal(screenPixmap.width()) / geometry.width();
-        const qreal scaleY = qreal(screenPixmap.height()) / geometry.height();
-        const int pixelX = qBound(0, qRound((x - geometry.left()) * scaleX),
-                              screenPixmap.width() - 1);
-        const int pixelY = qBound(0, qRound((y - geometry.top()) * scaleY),
-                              screenPixmap.height() - 1);
-        return QColor(screenPixmap.toImage().pixel(pixelX, pixelY));
+        return QColor(screenPixmap.toImage().pixel(screenPixelAt(x, y)));
     }else{
         screenPixmap = QApplication::primaryScreen()->grabWindow(0);
         return QColor(screenPixmap.copy(x, y, 1, 1).toImage().pixel(0, 0));
@@ -391,6 +445,7 @@ void Picker::StartPick(QString id)
     } else {
         screenPixmap = screen->grabWindow(0);
     }
+    backgroundPixmap = QPixmap();
     if (screenPixmap.isNull()) {
         qWarning() << "Unable to capture the screen";
         emit exit();
@@ -420,14 +475,14 @@ void Picker::StartPick(QString id)
 
 void Picker::mouseMoveEvent(QMouseEvent *event)
 {
-    const QPoint point = mapToGlobal(event->position().toPoint());
+    const QPoint point = globalPixel(event->position());
     handleMouseMove(point.x(), point.y());
     event->accept();
 }
 
 void Picker::mousePressEvent(QMouseEvent *event)
 {
-    const QPoint point = mapToGlobal(event->position().toPoint());
+    const QPoint point = globalPixel(event->position());
     if (event->button() == Qt::LeftButton) {
         handleLeftButtonPress(point.x(), point.y());
     }
@@ -436,7 +491,7 @@ void Picker::mousePressEvent(QMouseEvent *event)
 
 void Picker::mouseReleaseEvent(QMouseEvent *event)
 {
-    const QPoint point = mapToGlobal(event->position().toPoint());
+    const QPoint point = globalPixel(event->position());
     if (event->button() == Qt::RightButton) {
         handleRightButtonRelease(point.x(), point.y());
     }
@@ -455,7 +510,7 @@ void Picker::enterEvent(QEnterEvent *event)
 {
     if (isWayland) {
         hideSystemCursor();
-        const QPoint point = mapToGlobal(event->position().toPoint());
+        const QPoint point = globalPixel(event->position());
         handleMouseMove(point.x(), point.y());
     }
     QWidget::enterEvent(event);
@@ -463,7 +518,23 @@ void Picker::enterEvent(QEnterEvent *event)
 
 void Picker::hideSystemCursor()
 {
-    if (isWayland && !hasCursorOverride) {
+    if (!isWayland) {
+        return;
+    }
+
+    if (hasCursorOverride) {
+        // flakewm resets the cursor to the default arrow whenever any window is
+        // mapped or restacked, without a new enter event to tell us about it, so
+        // keep requesting a hidden cursor. Qt drops requests that do not change
+        // the cursor: alternate between two invisible ones to get them through.
+        if (transparentCursor.shape() != Qt::BitmapCursor) {
+            QPixmap pixmap(1, 1);
+            pixmap.fill(Qt::transparent);
+            transparentCursor = QCursor(pixmap, 0, 0);
+        }
+        const bool isBlank = QApplication::overrideCursor()->shape() == Qt::BlankCursor;
+        QApplication::changeOverrideCursor(isBlank ? transparentCursor : QCursor(Qt::BlankCursor));
+    } else {
         QApplication::setOverrideCursor(Qt::BlankCursor);
         hasCursorOverride = true;
     }
