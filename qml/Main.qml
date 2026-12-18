@@ -166,26 +166,33 @@ Window {
     visible: root.choosing
     opacity: 0
 
-    RectangularShadow {
+    Item {
       anchors.fill: parent
-      offset.y: 5
-      blur: 10
-      color: Qt.rgba(0, 0, 0, 0.2)
-    }
 
-    Rectangle {
-      anchors.fill: parent
-      color: root.pickedColor
-      border.width: 1
-      border.color: Qt.rgba(0, 0, 0, 0.2)
-    }
+      // MultiEffect rather than RectangularShadow, which needs Qt 6.9.
+      layer.enabled: true
+      layer.effect: MultiEffect {
+        shadowEnabled: true
+        shadowColor: Qt.rgba(0, 0, 0, 0.2)
+        shadowVerticalOffset: 5
+        blurMax: 16
+        shadowBlur: 0.6
+      }
 
-    Rectangle {
-      anchors.fill: parent
-      anchors.margins: 1
-      color: "transparent"
-      border.width: 2
-      border.color: Qt.rgba(1, 1, 1, 0.5)
+      Rectangle {
+        anchors.fill: parent
+        color: root.pickedColor
+        border.width: 1
+        border.color: Qt.rgba(0, 0, 0, 0.2)
+      }
+
+      Rectangle {
+        anchors.fill: parent
+        anchors.margins: 1
+        color: "transparent"
+        border.width: 2
+        border.color: Qt.rgba(1, 1, 1, 0.5)
+      }
     }
   }
 

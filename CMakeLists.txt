@@ -12,7 +12,7 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
 # ---------- 查找 Qt6 组件 ----------
-find_package(Qt6 6.9 REQUIRED COMPONENTS
+find_package(Qt6 6.8 REQUIRED COMPONENTS
     Core
     Gui
     Qml
@@ -26,7 +26,7 @@ if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
 
-qt_standard_project_setup(REQUIRES 6.9)
+qt_standard_project_setup(REQUIRES 6.5)
 
 # ---------- Wayland 截屏依赖 ----------
 # 界面使用 GXTK7 (QtQuick.Controls.Gxde) 的 QML 样式，运行时加载，无需链接。
