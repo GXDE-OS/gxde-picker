@@ -4,13 +4,15 @@ Deepin Picker: Simplest color picker.
 
 ## Dependencies
 
+* Qt 6.9 or later: Core, Gui (with private headers), Qml, Quick, QuickControls2, DBus, LinguistTools
+* [GXTK7](https://github.com/GXDE-OS/GXTK7) (`QtQuick.Controls.Gxde`), loaded at run time for the interface
+* wayland-client, EGL
+
 ## Installation
 
-* mkdir build
-* cd build
-* qmake ..
-* make
-* ./deepin-picker
+* cmake -B build -S .
+* cmake --build build
+* ./build/gxde-picker
 
 ## Usage
 

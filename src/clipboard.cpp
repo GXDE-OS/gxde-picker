@@ -25,10 +25,23 @@
 #include "dbusnotify.h"
 #include "settings.h"
 #include "utils.h"
-#include <QApplication>
 #include <QClipboard>
+#include <QGuiApplication>
+#include <QTimer>
+#include <QWindow>
 #include <QtDBus>
 #include <QDebug>
+
+// How long the clipboard manager has to read the color.
+static constexpr int ManagerTimeout = 3000;
+// How long to wait after a read for the manager to read other formats.
+static constexpr int ReadQuietTime = 200;
+
+QVariant ColorMimeData::retrieveData(const QString &mimeType, QMetaType type) const
+{
+    emit retrieved();
+    return QMimeData::retrieveData(mimeType, type);
+}
 
 Clipboard::Clipboard(QObject *parent) : QObject(parent)
 {
@@ -61,8 +74,8 @@ void Clipboard::copyToClipboard(QColor color, QString colorType)
         colorString = Utils::colorToHSV(color);
     }
 
-    Settings *settings = new Settings();
-    settings->setOption("color_type", colorType);
+    Settings settings;
+    settings.setOption("color_type", colorType);
 
     // Popup notify.
     DBusNotify *notifyDBus = new DBusNotify(this);
@@ -82,9 +95,37 @@ void Clipboard::copyToClipboard(QColor color, QString colorType)
         0);
 
     // Copy to clipbard.
-    QClipboard *clipboard = QApplication::clipboard();
-    clipboard->setText(colorString);
+    ColorMimeData *mimeData = new ColorMimeData();
+    mimeData->setText(colorString);
+    connect(mimeData, &ColorMimeData::retrieved, this, [this] {
+        if (m_quitTimer) {
+            m_quitTimer->start(ReadQuietTime);
+        }
+    });
+    QGuiApplication::clipboard()->setMimeData(mimeData);
 
-    // Quit application.
-    QApplication::quit();
+    // On X11, Qt hands the clipboard over to the clipboard manager on exit.
+    if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        QGuiApplication::quit();
+        return;
+    }
+    quitWhenTaken();
+}
+
+void Clipboard::quitWhenTaken()
+{
+    // On Wayland, the clipboard manager reads the color from us when the
+    // selection changes, so we cannot quit at once: the color would go with us.
+    // Get out of the way meanwhile, and quit once it has been read.
+    const auto windows = QGuiApplication::topLevelWindows();
+    for (QWindow *window : windows) {
+        window->hide();
+    }
+
+    if (!m_quitTimer) {
+        m_quitTimer = new QTimer(this);
+        m_quitTimer->setSingleShot(true);
+        connect(m_quitTimer, &QTimer::timeout, qApp, &QGuiApplication::quit);
+    }
+    m_quitTimer->start(ManagerTimeout);
 }

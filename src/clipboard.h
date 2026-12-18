@@ -26,6 +26,21 @@
 
 #include <QObject>
 #include <QColor>
+#include <QMimeData>
+
+class QTimer;
+
+// Tells when another client reads the copied color.
+class ColorMimeData : public QMimeData
+{
+    Q_OBJECT
+
+signals:
+    void retrieved() const;
+
+protected:
+    QVariant retrieveData(const QString &mimeType, QMetaType type) const override;
+};
 
 class Clipboard : public QObject
 {
@@ -37,6 +52,11 @@ public:
     
 public slots:
     void copyToClipboard(QColor color, QString colorString);
+
+private:
+    void quitWhenTaken();
+
+    QTimer *m_quitTimer = nullptr;
 };	
 
 #endif

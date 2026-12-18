@@ -21,26 +21,21 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <DApplication>
-#include <DMainWindow>
-#include <QDBusConnection>
-#include <QApplication>
-#include <QScreen>
-// #include <QDesktopWidget>
 #include <QCommandLineParser>
-#include <DWidgetUtil>
-#include <QProcess>
-#include <DWindowManagerHelper>
+#include <QDBusConnection>
 #include <QDebug>
-#include <QPointer>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QLocale>
+#include <QQmlApplicationEngine>
+#include <QQuickStyle>
+#include <QQuickWindow>
 #include <QTimer>
-#include <iostream>
-#include "utils.h"
+#include <QTranslator>
+
 #include "clipboard.h"
 #include "picker.h"
-#include "eventmonitor.h"
-
-DWIDGET_USE_NAMESPACE
+#include "utils.h"
 
 int main(int argc, char *argv[])
 {
@@ -48,125 +43,67 @@ int main(int argc, char *argv[])
         qEnvironmentVariable("XDG_SESSION_TYPE").compare(QStringLiteral("wayland"),
                                                           Qt::CaseInsensitive) == 0 &&
         !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
-    if (waylandSession) {
+    if (waylandSession && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("wayland"));
-    } else {
-        DApplication::loadDXcbPlugin();
     }
 
-    // Init attributes.
-    const char *descriptionText = QT_TRANSLATE_NOOP(
-        "MainWindow",
-        "GXDE Picker is a quick and easy screen color picking tool. RGB and HEX codes "
-        "are obtained on click and auto saved to the clipboard.");
-
-    const QString acknowledgementLink = "https://gitee.com/GXDE-OS/gxde-picker";
-
-    // Init dtk application's attrubites.
-    DApplication app(argc, argv);
-    const bool isWayland = QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
-
-    if (!isWayland && !DWindowManagerHelper::instance()->hasComposite()) {
-        Utils::warnNoComposite();
-        return 0;
-    }
-
-    app.loadTranslator();
+    QGuiApplication app(argc, argv);
+    // The picker quits by itself, and on Wayland hides before it does.
+    app.setQuitOnLastWindowClosed(false);
 
     app.setOrganizationName("GXDE");
     app.setApplicationName("gxde-picker");
-    app.setApplicationVersion("1.2");
+    app.setApplicationDisplayName(QStringLiteral("GXDE Picker"));
+    app.setDesktopFileName("gxde-picker");
+    app.setWindowIcon(QIcon(Utils::getQrcPath("logo.svg")));
 
-    app.setProductIcon(QIcon(Utils::getQrcPath("logo_96.svg")));
-    app.setProductName(DApplication::translate("MainWindow", "GXDE Picker"));
-    app.setApplicationDescription(DApplication::translate("MainWindow", descriptionText) + "\n");
-    app.setApplicationAcknowledgementPage(acknowledgementLink);
-
-    app.setWindowIcon(QIcon(Utils::getQrcPath("logo_48.png")));
+    QTranslator translator;
+    if (translator.load(QLocale(), QStringLiteral("gxde-picker"), QStringLiteral("_"),
+                        QStringLiteral(DSR_LANG_PATH))) {
+        app.installTranslator(&translator);
+    }
 
     QCommandLineParser parser;
-
     const QCommandLineOption appidOption("i", "Id for app caller, suggestion add current time in app id");
     parser.addOption(appidOption);
-
     parser.process(app);
 
-    bool isLaunchByDBus = parser.isSet(appidOption);
+    const bool isLaunchByDBus = parser.isSet(appidOption);
+
+    // Custom styles are named by their full module URI.
+    QQuickStyle::setStyle(QStringLiteral("QtQuick.Controls.Gxde"));
+    QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
 
     // Init modules.
     Clipboard clipboard;
-    QPointer<Picker> picker = new Picker(isLaunchByDBus);
+    Picker picker(isLaunchByDBus);
 
-    if (!isWayland) {
-        if (!isLaunchByDBus) {
-            picker->StartPick("");
-        }
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("screen"), new ScreenImageProvider(&picker));
+    engine.setInitialProperties({{QStringLiteral("picker"), QVariant::fromValue(&picker)}});
+    engine.loadFromModule("GxdePicker", "Main");
+
+    QQuickWindow *window = engine.rootObjects().isEmpty()
+        ? nullptr
+        : qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    if (!window) {
+        qWarning() << "Unable to load the picker's interface";
+        return -1;
     }
+    picker.setWindow(window);
 
-    EventMonitor eventMonitor;
-
-    QObject::connect(qApp, &DApplication::destroyed, [&] { if (eventMonitor.isRunning()) eventMonitor.terminate(); });
-
-    // Exit xrecord thread when copy color to system clipboard.
-    QObject::connect(picker.data(), &Picker::copyColor, &clipboard, [&] () {
-                                                                            if (eventMonitor.isRunning())
-                                                                            {
-                                                                                eventMonitor.terminate();
-                                                                                eventMonitor.wait();
-                                                                            }
-                                                            });
-
-    // Exit application when module trigger exit signal.
-    QObject::connect(picker.data(), &Picker::exit, &clipboard, [&] () {
-                                                           if (eventMonitor.isRunning())
-                                                           {
-                                                               eventMonitor.terminate();
-                                                               eventMonitor.wait();
-                                                           }
-                                                           QApplication::quit();
-                                                       });
-    // Exit application when user press esc to cancel pick.
-    QObject::connect(&eventMonitor, &EventMonitor::pressEsc, &clipboard, [&] () {
-                                                                            if (eventMonitor.isRunning())
-                                                                            {
-                                                                                eventMonitor.terminate();
-                                                                                eventMonitor.wait();
-                                                                            }
-                                                                            QApplication::quit();
-                                                                        });
-
-    // Trigger copyToClipboard slot when got copyColor signal.
-    QObject::connect(picker.data(), &Picker::copyColor, &clipboard, &Clipboard::copyToClipboard, Qt::QueuedConnection);
-
-    // Binding handler to xrecord signal.
-    QObject::connect(&eventMonitor, &EventMonitor::mouseMove, picker.data(), &Picker::handleMouseMove, Qt::QueuedConnection);
-    QObject::connect(&eventMonitor, &EventMonitor::leftButtonPress, picker.data(), &Picker::handleLeftButtonPress, Qt::QueuedConnection);
-    QObject::connect(&eventMonitor, &EventMonitor::rightButtonRelease, picker.data(), &Picker::handleRightButtonRelease, Qt::QueuedConnection);
-
-    if (!isWayland) {
-        eventMonitor.start();
-    }
+    // Copy the color to the system clipboard, which quits the application.
+    QObject::connect(&picker, &Picker::copyColor, &clipboard, &Clipboard::copyToClipboard, Qt::QueuedConnection);
+    QObject::connect(&picker, &Picker::exit, &app, &QGuiApplication::quit, Qt::QueuedConnection);
 
     if (isLaunchByDBus) {
         QDBusConnection dbus = QDBusConnection::sessionBus();
         if (dbus.registerService("com.deepin.Picker")) {
-            dbus.registerObject("/com/deepin/Picker", picker.data(), QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
+            dbus.registerObject("/com/deepin/Picker", &picker, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
         }
+    } else {
+        QTimer::singleShot(0, &picker, [&picker] { picker.StartPick(QString()); });
     }
 
-    if (isWayland) { 
-        if (!isLaunchByDBus) {
-            QTimer::singleShot(0, picker.data(), [picker] {
-                if (picker) {
-                    picker->StartPick("");
-                }
-            });
-        }
-
-        const int result = app.exec();
-        delete picker.data();
-        return result;
-    }else{
-        return app.exec();
-    }
+    return app.exec();
 }

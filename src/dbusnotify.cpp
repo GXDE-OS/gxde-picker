@@ -50,6 +50,6 @@ DBusNotify::~DBusNotify()
 {
     QDBusConnection::sessionBus().disconnect(service(), path(),
     "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
-                                             this, SLOT(propertyChanged(QDBusMessage)));
+                                             this, SLOT(__propertyChanged__(QDBusMessage)));
 }
 

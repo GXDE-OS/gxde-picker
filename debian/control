@@ -2,12 +2,19 @@ Source: gxde-picker
 Section: utils
 Priority: optional
 Maintainer: gfdgd xi <3025613752@qq.com>
-Build-Depends: debhelper (>= 9),pkg-config, cmake, libxcb-util0-dev, libdtk2widget6-dev,qt6-tools-dev,qt6-svg-dev,qt6-base-private-dev,libxtst-dev,libwayland-dev,libegl-dev,
+Build-Depends: debhelper (>= 9), pkg-config, cmake, qt6-base-dev (>= 6.9), qt6-base-private-dev, qt6-declarative-dev, qt6-tools-dev, qt6-l10n-tools, libwayland-dev, libegl-dev,
 Standards-Version: 3.9.8
 Homepage: http://www.deepin.org
 
 Package: gxde-picker
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends},
+ qml6-module-qtquick,
+ qml6-module-qtquick-window,
+ qml6-module-qtquick-effects,
+ qml6-module-qtquick-controls,
+ qml6-module-qtquick-templates,
+ qml6-module-qtquick-controls-gxde,
+ qt6-svg-plugins,
 Description: Color picker tool for GXDE
  A color picker tool for GXDE.

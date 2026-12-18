@@ -6,9 +6,9 @@ pkgdesc='Color picker tool for GXDE'
 arch=('x86_64' 'aarch64')
 url="https://github.com/GXDE-OS/gxde-picker"
 license=('GPL-3.0-or-later')
-depends=('dtk2widget-qt6' 'gxde-dtk6core' 'qt6-base' 'qt6-svg' 'libx11' 'libxtst' 'wayland' 'libglvnd'
+depends=('gxtk7' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'wayland' 'libglvnd'
          'libgcc' 'libstdc++' 'glibc')
-makedepends=('git' 'cmake' 'ninja' 'pkgconf' 'qt6-tools' 'gxde-dtk6gui' 'libxcb' 'xcb-util' 'libxext')
+makedepends=('git' 'cmake' 'ninja' 'pkgconf' 'qt6-tools')
 provides=("gxde-picker-git=$pkgver")
 conflicts=('gxde-picker-git')
 replaces=('gxde-picker-git')
